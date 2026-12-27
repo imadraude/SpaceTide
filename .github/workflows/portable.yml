@@ -49,11 +49,13 @@ jobs:
         run: |
           $env:SPACETIDE_DATA = "$env:RUNNER_TEMP\test-profile"
           $sample = (New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\sample").FullName
+          Set-Content "$sample\smaller.txt" '123'
           Set-Content "$sample\spacetide-smoke.txt" 'Sample data'
-          $out = "$env:RUNNER_TEMP\largest.csv"
-          $p = Start-Process .\portable\SpaceTide.exe -ArgumentList "--largest ""$sample"" --top 1 --csv ""$out""" -PassThru
+          $out = "$env:RUNNER_TEMP\largest.txt"
+          $p = Start-Process .\portable\SpaceTide.exe -ArgumentList "--largest ""$sample"" --top 1 --out ""$out""" -PassThru
           if (!$p.WaitForExit(60000) -or $p.ExitCode -ne 0) { throw 'CLI run failed' }
           if (!(Select-String -LiteralPath $out -Pattern 'spacetide-smoke.txt' -SimpleMatch -Quiet)) { throw 'File missing from output' }
+          if (Select-String -LiteralPath $out -Pattern 'smaller.txt' -SimpleMatch -Quiet) { throw 'Wrong file ranking' }
           Get-Content $out
           Remove-Item .\portable\SpaceTide.preferences.ini -Force -ErrorAction Ignore
           if (@(Get-ChildItem portable -File).Count -ne 12) { throw 'Unexpected package contents' }
