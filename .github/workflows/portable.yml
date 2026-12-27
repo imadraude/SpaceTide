@@ -1,0 +1,65 @@
+name: SpaceTide 1.5.4 portable x64
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/portable.yml']
+permissions:
+  contents: read
+jobs:
+  portable:
+    if: github.repository == 'imadraude/SpaceTide'
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: b27c3a08d9b42aead7148e384654d424d533b2b5
+          persist-credentials: false
+      - name: Select .NET 10 and verify source
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne 'b27c3a08d9b42aead7148e384654d424d533b2b5') { throw 'Unexpected source' }
+          '{"sdk":{"version":"10.0.100","rollForward":"latestFeature","allowPrerelease":false}}' | Set-Content global.json -Encoding ascii
+          if ((dotnet --version) -notmatch '^10\.') { throw 'Missing .NET 10 SDK' }
+          dotnet --info
+      - name: Build full x64 release with Explorer support
+        shell: powershell
+        run: |
+          & .\src\Launcher\build.ps1
+      - name: Check versions, native library digest and package contents
+        shell: powershell
+        run: |
+          $dir = (Resolve-Path .\src\Launcher\bin\Release).Path
+          $files = @(& .\scripts\check-launcher.ps1 -Directory $dir -Version '1.5.4' -AllowUnsignedPreview)
+          if ($files.Count -ne 6) { throw 'Unexpected runtime file count' }
+          $dest = (New-Item -ItemType Directory -Path portable).FullName
+          foreach ($file in $files) { Copy-Item -LiteralPath $file.FullName -Destination $dest }
+          Copy-Item LICENSE.md,THIRD-PARTY-NOTICES.txt,installer\portable.txt,installer\README.txt -Destination $dest
+          @('Unsigned personal build of SpaceTide 1.5.4 for Windows x64',
+            'Source https://github.com/zitahdev/SpaceTide/tree/b27c3a08d9b42aead7148e384654d424d533b2b5',
+            "Workflow $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID") | Set-Content "$dest\BUILD.txt" -Encoding ASCII
+          Get-ChildItem $dest -File | Sort-Object Name | ForEach-Object {
+            '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash, $_.Name
+          } | Set-Content "$env:RUNNER_TEMP\SHA256SUMS.txt" -Encoding ASCII
+          Copy-Item "$env:RUNNER_TEMP\SHA256SUMS.txt" $dest
+          Get-Content "$dest\SHA256SUMS.txt"
+      - name: Test the compiled executable on synthetic files
+        shell: pwsh
+        run: |
+          $env:SPACETIDE_DATA = "$env:RUNNER_TEMP\test-profile"
+          $sample = (New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\sample").FullName
+          Set-Content "$sample\spacetide-smoke.txt" 'Sample data'
+          $out = "$env:RUNNER_TEMP\largest.csv"
+          $p = Start-Process .\portable\SpaceTide.exe -ArgumentList "--largest ""$sample"" --top 1 --csv ""$out""" -PassThru
+          if (!$p.WaitForExit(60000) -or $p.ExitCode -ne 0) { throw 'CLI run failed' }
+          if (!(Select-String -LiteralPath $out -Pattern 'spacetide-smoke.txt' -SimpleMatch -Quiet)) { throw 'File missing from output' }
+          Get-Content $out
+          Remove-Item .\portable\SpaceTide.preferences.ini -Force -ErrorAction Ignore
+          if (@(Get-ChildItem portable -File).Count -ne 12) { throw 'Unexpected package contents' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: SpaceTide-1.5.4-Full-win-x64-portable
+          path: portable/
+          retention-days: 7
+          if-no-files-found: error
